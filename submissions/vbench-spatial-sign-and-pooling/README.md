@@ -97,4 +97,4 @@ https://arxiv.org/abs/2311.17982v1 2023-11-29 v1（第 3.1 节、表 1、附录 
 
 - 附件：[evidence/verify_vbench_spatial.py](evidence/verify_vbench_spatial.py) — 来源：本次调查自编；用途：零依赖离线/AST 复现实验脚本；许可：按仓库 `MITNC-1.0` 授权，允许公开。
 - 本文档按 `MITNC-1.0` 授权，内含的表格数据按 `CC BY 4.0` 授权，均允许公开。
-- AI 参与披露：本次代码定位、文献比对、最小脚本编写与独立复核均在 Google Antigravity 中由 Gemini 模型协同完成（经多智能体交叉复核）。无已知利益冲突。
+- AI 参与披露：本次代码定位、文献比对、最小脚本编写与交叉自查均在 Google Antigravity 中由 Gemini 模型协同完成（未使用 Claude；AI 交叉自查不计作人工独立复核）。无已知利益冲突。
