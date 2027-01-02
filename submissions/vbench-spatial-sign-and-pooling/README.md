@@ -41,6 +41,8 @@ https://drive.google.com/file/d/1hviZzsInIgJA96ppVj4B2DHhTZWeM4nc/view LaVie 尾
 
 再看文中引用的第 44 项 T2I-CompBench。[预印本第 5 页](https://arxiv.org/pdf/2307.06350v1#page=5)与[正式版第 6 页](https://proceedings.neurips.cc/paper_files/paper/2023/file/f8ad010cdd9143dbb0e9308c093aff24-Paper-Datasets_and_Benchmarks.pdf#page=6)第 4.2 节以“左”为例，要求第一个物体中心确实更靠左。下文因此把配对和方向分开试。对照版只是一种可检验的读法。
 
+另有一句可能影响解释。[附录 J.2 第 26 页](https://arxiv.org/pdf/2311.17982v1#page=26)提到，语义不合的视频也可能得 100%，包含空间关系。但它位于讨论理论下限 0% 的段落，表 1 该列的经验下限也为 0%。可能是行文有误，也可能是在提醒读者高分有例外。这句话没有说明方向符号和框对如何选取。
+
 ### 沿一次评测走进去
 
 固定 [VBench fd18b3d0](https://github.com/Vchitect/VBench/tree/fd18b3d055cb0fc6f066ca90fe2c3c8cbb698490)。从 VBench.evaluate 进入，标准模式，单进程，只评空间关系。原文件按摘要检查，未改动。用 Python 返回事件旁听解码张量、预测框和逐帧分，再与原入口输出的逐段和总体成绩核对。
@@ -48,7 +50,7 @@ https://drive.google.com/file/d/1hviZzsInIgJA96ppVj4B2DHhTZWeM4nc/view LaVie 尾
 1. [标准模式第 144–162 行](https://github.com/Vchitect/VBench/blob/fd18b3d055cb0fc6f066ca90fe2c3c8cbb698490/vbench/__init__.py#L144-L162)匹配提示和视频后缀，[第 171–189 行](https://github.com/Vchitect/VBench/blob/fd18b3d055cb0fc6f066ca90fe2c3c8cbb698490/vbench/__init__.py#L171-L189)分派维度。[提示加载第 222–234 行](https://github.com/Vchitect/VBench/blob/fd18b3d055cb0fc6f066ca90fe2c3c8cbb698490/vbench/utils.py#L222-L234)带入两种目标的次序和关系。
 2. [空间入口第 117–150 行](https://github.com/Vchitect/VBench/blob/fd18b3d055cb0fc6f066ca90fe2c3c8cbb698490/vbench/spatial_relationship.py#L117-L150)逐段读取 16 帧。[采样第 68–90 行](https://github.com/Vchitect/VBench/blob/fd18b3d055cb0fc6f066ca90fe2c3c8cbb698490/vbench/utils.py#L68-L90)与[解码第 133–173 行](https://github.com/Vchitect/VBench/blob/fd18b3d055cb0fc6f066ca90fe2c3c8cbb698490/vbench/utils.py#L133-L173)决定所取位置。由 [GRiT 检测入口](https://github.com/Vchitect/VBench/blob/fd18b3d055cb0fc6f066ca90fe2c3c8cbb698490/vbench/third_party/grit_model.py#L16-L37)按帧预测，[输出类别和整数框](https://github.com/Vchitect/VBench/blob/fd18b3d055cb0fc6f066ca90fe2c3c8cbb698490/vbench/third_party/grit_src/image_dense_captions.py#L57-L65)。[检测阈值](https://github.com/Vchitect/VBench/blob/fd18b3d055cb0fc6f066ca90fe2c3c8cbb698490/vbench/third_party/grit_src/image_dense_captions.py#L75-L90)为 0.5。
 3. [第 84–115 行](https://github.com/Vchitect/VBench/blob/fd18b3d055cb0fc6f066ca90fe2c3c8cbb698490/vbench/spatial_relationship.py#L84-L115)用类别相等筛框。标签是甲或乙就把坐标放进同一个列表，再枚举任意两框取最高分，初值为 0。即使乙一个也没有，仍可能比较两个甲。检测顺序无法补回这一步丢掉的类别。
-4. [第 25–82 行](https://github.com/Vchitect/VBench/blob/fd18b3d055cb0fc6f066ca90fe2c3c8cbb698490/vbench/spatial_relationship.py#L25-L82)用两个框的中心差判断主轴。令横差为甲中心横坐标减乙中心横坐标，纵差同理，向下为正。左右都要求横差的绝对值大于纵差的绝对值。上下相反。相等得 0。交并比是相交面积除以合并面积。主轴满足时，交并比不超过 0.1 得 1，超过时得 0.1 除以交并比。代码在刚好 0.1 时走除法，结果仍是 1。
+4. [第 25–82 行](https://github.com/Vchitect/VBench/blob/fd18b3d055cb0fc6f066ca90fe2c3c8cbb698490/vbench/spatial_relationship.py#L25-L82)用两个框的中心差判断主轴。原版第 51–52 行用第二框中心减第一框中心，两个框的次序由检测列表决定。本文的方向对照按提示认出甲乙后，用甲中心减乙中心，向右和向下为正。左右都要求横差的绝对值大于纵差的绝对值。上下相反。相等得 0。交并比是相交面积除以合并面积。主轴满足时，交并比不超过 0.1 得 1，超过时得 0.1 除以交并比。代码在刚好 0.1 时走除法，结果仍是 1。
 
 原版先照常跑完检测和评分。此后保持框、次序、主轴、重叠惩罚和取最大值不变，在同一个评分函数入口逐对限制资格。第一步只让一甲一乙配对。第二步才要求左、右的横差分别为负、正，上、下的纵差分别为负、正。每步只缩小可选集合，故分数只能持平或下降。逐帧复算均吻合原版。只把请求换成相反方向，或把检测列表倒序，原版分数也逐帧不变。
 
@@ -56,7 +58,7 @@ https://drive.google.com/file/d/1hviZzsInIgJA96ppVj4B2DHhTZWeM4nc/view LaVie 尾
 
 ### 能用一张表查到的例子
 
-互动例来自实测后为讲清规则所选的 [第 31 条](https://github.com/Vchitect/VBench/blob/fd18b3d055cb0fc6f066ca90fe2c3c8cbb698490/vbench/VBench_full_info.json#L8322-L8336)。视频 0 的 16 个位置见逐帧表第一片编号 2401–2416，末帧有两个检测框。左上和右下坐标分别为花瓶 (101,210) 到 (289,458)、剪刀 (431,40) 到 (511,480)。中心 (195,334) 和 (471,260)，横差 −276，纵差 74。两框没有重叠，花瓶却在左。另看编号 55，四个检测里只有两个甲框进入候选，原版 1，限类别后 0。缺乙框不能说明画面一定没有乙。
+互动例来自实测后为讲清规则所选的 [第 31 条](https://github.com/Vchitect/VBench/blob/fd18b3d055cb0fc6f066ca90fe2c3c8cbb698490/vbench/VBench_full_info.json#L8322-L8336)。视频 0 的 16 个位置见逐帧表第一片编号 2401–2416，末帧的两个检测框见[框表第二片](evidence/boxes-02.csv)第 1479–1480 行。左上和右下坐标分别为花瓶 (101,210) 到 (289,458)、剪刀 (431,40) 到 (511,480)。中心 (195,334) 和 (471,260)，横差 −276，纵差 74。两框没有重叠，花瓶却在左。另看编号 55，四个检测里只有两个甲框进入候选，原版 1，限类别后 0。缺乙框不能说明画面一定没有乙。
 
 这两个案例另在 CPU 上从视频重新检测。32 帧的检测总数、84 个目标框的次序、类别与坐标，以及各版分数都和显卡主结果相同。复测不增加样本分母。
 
@@ -65,6 +67,10 @@ https://drive.google.com/file/d/1hviZzsInIgJA96ppVj4B2DHhTZWeM4nc/view LaVie 尾
 ### 作者所发视频的实测
 
 取[作者发布说明](https://github.com/Vchitect/VBench/blob/fd18b3d055cb0fc6f066ca90fe2c3c8cbb698490/sampled_videos/README.md#L58-L65)列出的四个包，对照[附录 J.1 第 25 页](https://arxiv.org/pdf/2311.17982v1#page=25)。每包空间目录 540 段，包含另外 24 条表示“在里面”的提示。固定版和最早版的空间元数据相同，只有四方向 84 条，分别有左 27、右 23、上 17、下 17。每条按后缀 0 到 4 全取，四组各 420 段，合计 1680 段、26880 个采样位置。其余 480 段不进自动评分。没有重新生成视频。
+
+另按[上游议题 214](https://github.com/Vchitect/VBench/issues/214)提到的成对提示复查。[第 51–84 条](https://github.com/Vchitect/VBench/blob/fd18b3d055cb0fc6f066ca90fe2c3c8cbb698490/vbench/VBench_full_info.json#L8622-L9131)按 51 和 52、53 和 54 依次配对，每对要求的物体和次序相同，上下要求相反。用这 17 对的实际元数据，对同一段的同一批框分别调用第 98–115 行。共 34×4×5＝680 段，10880 个位置，原程序的两次分数逐帧相同，其中 3719 个位置有正分。对照逐帧表[第二片](evidence/frames-02.csv)及后续各片，取前四组提示号 51 至 84 的记录。按段各取 signed 和 opposite 的均值，差值不超过 10⁻⁸ 记平。再限方向后，请求方向分高的有 91 段，反向高的有 99 段，490 段打平。另一条提示不能代替人工真值。
+
+**能解释原图吗？** [第 18 页图 A20](https://arxiv.org/pdf/2311.17982v1#page=18)的两排分别标 100% 和 0%。事后把每张小图和视频各帧等分为 16×16 格，比较各格 RGB 均值的平均绝对差，以 0 至 255 计。用上述 1680 段的[全部 34020 个原生位置](https://github.com/Vchitect/VBench/blob/fd18b3d055cb0fc6f066ca90fe2c3c8cbb698490/vbench/utils.py#L108-L177)找最近画面，不用分数筛选。两排的五张图分别最接近[第 30 条](https://github.com/Vchitect/VBench/blob/fd18b3d055cb0fc6f066ca90fe2c3c8cbb698490/vbench/VBench_full_info.json#L8307-L8321) VideoCrafter-0.9 和 LaVie 后缀 3 视频的第 0、3、6、9、12 帧，从 0 计。十张图的最近误差均小于 1.84，其他视频的最近误差都大于 38.66。相似不能确认历史文件身份。见[逐段表](evidence/videos.csv)第 990、150 行。两段的 16 个计分位置，三版分别都给满分和零分。下排不满足横向距离更大。图示与原程序相容，也与两种对照相容，单凭图示分不清有没有核对左右。
 
 后续论文 [VBench++ v1 第 5 页](https://arxiv.org/pdf/2411.13503v1#page=5)仍说按提示判断四类关系。[第 9 页表 2](https://arxiv.org/pdf/2411.13503v1#page=9)明确写出 VideoCrafter-0.9，沿用这四个模型的空间分。[第 11 页图 8](https://arxiv.org/pdf/2411.13503v1#page=11)保留了下文的相关系数标注。这些位置未给出另一套方向判据。
 
@@ -162,7 +168,7 @@ LaVie 中 17 处目标框序号和类别相同但坐标有变，单个坐标最�
 
 ### 反证渠道、复核和发布范围
 
-已通过认证 GitHub API 查上游议题、评论、PR、默认分支提交、标签和发布记录。上游[问题 214](https://github.com/Vchitect/VBench/issues/214)已提出方向问题，[参与者](https://github.com/Vchitect/VBench/issues/214#issuecomment-8194747407)也报告过 84 条合成例的复算，不能当作官方确认。[问题 75 的回复](https://github.com/Vchitect/VBench/issues/75#issuecomment-2853513525)谈物体类别任务，空间函数的筛选仍要看实走路径。也查了[项目页 PDF](https://github.com/Vchitect/VBench-project/blob/aa943fdb625fe9234a0dca2bc8f5a91d4f7c7a44/assets/vbench/VBench_paper.pdf)、正式版可检索片段、勘误、榜单程序与本库重复稿。CVPR 主文和补充文件的直取未成功，主证据按完整 arXiv v1。未取得原逐帧自动评分或原始胜率计算脚本。若能提供当时的检测、采帧及候选配对记录，或证明只评主轴且允许同类框，应据此复核解释和适用范围。
+已通过认证 GitHub API 查上游议题、评论、PR、默认分支提交、标签和发布记录。上游[问题 214](https://github.com/Vchitect/VBench/issues/214)已提出方向和同类配对问题，[参与者](https://github.com/Vchitect/VBench/issues/214#issuecomment-8194747407)也报告过 84 条合成例的复算，不能当作官方确认。[问题 75 的回复](https://github.com/Vchitect/VBench/issues/75#issuecomment-2853513525)谈物体类别任务，空间函数的筛选仍要看实走路径。也查了[项目页 PDF](https://github.com/Vchitect/VBench-project/blob/aa943fdb625fe9234a0dca2bc8f5a91d4f7c7a44/assets/vbench/VBench_paper.pdf)、正式版可检索片段、勘误、榜单程序与本库重复稿。[CVPR 主文](https://openaccess.thecvf.com/content/CVPR2024/papers/Huang_VBench_Comprehensive_Benchmark_Suite_for_Video_Generative_Models_CVPR_2024_paper.pdf)和[补充图 A13 附近](https://openaccess.thecvf.com/content/CVPR2024/supplemental/Huang_VBench_Comprehensive_Benchmark_CVPR_2024_supplemental.pdf)的索引文本也分别说要跟随提示、比较主轴与重叠。正式版表 1 的四个空间分和预印本一致。补充材料 D.2 的理论下限段落也提到语义不符仍可得满分。直接下载未成功，页码和主证据按完整 arXiv v1。未取得原逐帧自动评分或原始胜率计算脚本。若能提供当时的检测、采帧及候选配对记录，或证明只评主轴且允许同类框，应据此复核解释和适用范围。
 
 在投稿目录运行 `python3 -I evidence/verify_vbench_spatial.py`。[核验脚本](evidence/verify_vbench_spatial.py)只需标准库，可从整数坐标用有理数复算，不能重做检测或替代原始偏好读取。框、帧表按编号连续分片，分片边界与分组无关。
 
@@ -180,4 +186,234 @@ LaVie 中 17 处目标框序号和类别相同但坐标有变，单个坐标最�
 
 保留原稿披露。原稿的代码定位、文献比对、最小脚本编写和自查由 Google Antigravity 与 Gemini 协助，原稿声明无已知利益冲突。本轮由 OpenAI Codex（GPT-6） 复推、读源码、跑实验、抽图、改写和操作预览。视频检测设备为 AMD Ryzen AI Max+ 395 的 Radeon 8060S 集成显卡（gfx1151），单设备，ROCm 7.2、PyTorch 2.9.1。未使用 Claude。AI 自查不计人工独立复核，操作者另行确认新版。
 
-原创代码和文档按 MITNC-1.0，原创数值按 CC BY 4.0。上游 [VBench](https://github.com/Vchitect/VBench/blob/fd18b3d055cb0fc6f066ca90fe2c3c8cbb698490/LICENSE) 保留 Apache-2.0。其他程序、模型、视频、提示和偏好由各自权利方控制。只附自写程序、说明、编号、数值和摘要，不转发第三方源码、视频、画面、提示文本、权重或逐对人工标注。
+原创代码和文档按 MITNC-1.0，原创数值按 CC BY 4.0。上游 [VBench](https://github.com/Vchitect/VBench/blob/fd18b3d055cb0fc6f066ca90fe2c3c8cbb698490/LICENSE) 保留 Apache-2.0。其他程序、模型、视频、提示和偏好由各自权利方控制。附件只含自写程序、说明、编号、数值和摘要，不转发第三方源码、视频、画面、提示文本、权重或逐对人工标注。
+
+### 摘抄复查与许可
+
+2027-01-02（UTC）复查。花瓶框和剪刀框的中心横坐标是 195 和 471。把花瓶放在第一位，第 51 行的横差为 471−195＝276，花瓶在左。若按[议题 214](https://github.com/Vchitect/VBench/issues/214)建议中这个减法次序，左边应判正值，不能直接照搬建议里的负号。[T2I-CompBench 第 29–57 行](https://github.com/Karine-Huang/T2I-CompBench/blob/4aa404212eb5d06e5adbcd9cee696c750d0d25a5/UniDet_eval/2D_spatial_eval.py#L29-L57)也用第二框减第一框，向左判正。本文的方向对照用花瓶减剪刀，195−471＝−276，向左判负，判断一致。
+
+用第一轮完整检测记录重跑原程序判分、单处干预和偏好对照，另用 CPU 重检两个示例共 32 帧。重建的 46 份文件与已有附件逐字节一致。本次重检在 71 段后中断过一次，已排除这部分。随后从头重检 1680 段。对照首轮的 26880 个采样位置，6 处目标框有变化，只有 1 处原分改变。原版均分从 30.64605563% 变为 30.64605148%。只配异类框、再限方向两列逐帧不变，均分分别是 12.97% 和 7.75%。重检有 9595 个正分位置，其中 7238 个在两步后变零。两轮使用同一批视频，不合并分母。
+
+重检与首轮的框总数、目标框序号和类别都一样。第三组 VideoCrafter 的 6720 个位置里，5 处各有一个整数坐标相差 1 像素。以下按采样位置编号查框，检测序号从 0 数。[框表第 8 片](evidence/boxes-08.csv)第 875 行对应编号 15136，框 0 的下边从 255 变为 256。第 3641、3648 行对应编号 16921 的框 1 和编号 16922 的框 4，右边均从 256 变为 255。[第 9 片](evidence/boxes-09.csv)第 3785 行对应编号 18857，框 3 的右边从 255 变为 256。[第 10 片](evidence/boxes-10.csv)第 2077 行对应编号 20132，框 2 的左边从 156 变为 157。第四组 CogVideo 另有一处。[框表第 11 片](evidence/boxes-11.csv)第 1698 行对应编号 23333，框 1 的右边从 480 变为 479。这个位置只有一个候选框，前后都没有框可配。附件保留上一完整轮的数值。
+
+六处中只有一处原分改变。取[帧表第 6 片](evidence/frames-06.csv)第 1358 行的编号 18857，查[框表第 9 片](evidence/boxes-09.csv)第 3784–3785 行。两个框都是乙类。第二个框的右边多 1 像素，交集面积从 12954 增至 13005，并集从 37880 增至 37884。按 0.1 乘并集再除以交集，得分从 0.292419 变为 0.291303。两种限制都要求两类齐全，前后均为 0。重算能解释分差，无法只凭整数框确定检测坐标变化的原因。
+
+本次由 OpenAI Codex（GPT-6）核对来源、复算和自查互动卡。检测使用 AMD Ryzen AI Max+ 395 的 CPU 及 Radeon 8060S 集成显卡（gfx1151，ROCm 7.2、PyTorch 2.9.1）。未使用 Claude。AI 自查不计独立人工复核。[操作者对 2949e570 的声明](https://github.com/stlin256/paper-broadside/pull/194#issuecomment-8276214960)只覆盖当时的版本。
+
+下方三行摘自 [spatial_relationship.py 第 68–70 行](https://github.com/Vchitect/VBench/blob/fd18b3d055cb0fc6f066ca90fe2c3c8cbb698490/vbench/spatial_relationship.py#L68-L70)，VBench。只去掉共同缩进，添加重点标记和批注。摘抄保留[上游 Apache-2.0 许可](https://github.com/Vchitect/VBench/blob/fd18b3d055cb0fc6f066ca90fe2c3c8cbb698490/LICENSE)，不随本稿重新授权。以下是许可全文。
+
+~~~text
+                                 Apache License
+                           Version 2.0, January 2004
+                        http://www.apache.org/licenses/
+
+   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+
+   1. Definitions.
+
+      "License" shall mean the terms and conditions for use, reproduction,
+      and distribution as defined by Sections 1 through 9 of this document.
+
+      "Licensor" shall mean the copyright owner or entity authorized by
+      the copyright owner that is granting the License.
+
+      "Legal Entity" shall mean the union of the acting entity and all
+      other entities that control, are controlled by, or are under common
+      control with that entity. For the purposes of this definition,
+      "control" means (i) the power, direct or indirect, to cause the
+      direction or management of such entity, whether by contract or
+      otherwise, or (ii) ownership of fifty percent (50%) or more of the
+      outstanding shares, or (iii) beneficial ownership of such entity.
+
+      "You" (or "Your") shall mean an individual or Legal Entity
+      exercising permissions granted by this License.
+
+      "Source" form shall mean the preferred form for making modifications,
+      including but not limited to software source code, documentation
+      source, and configuration files.
+
+      "Object" form shall mean any form resulting from mechanical
+      transformation or translation of a Source form, including but
+      not limited to compiled object code, generated documentation,
+      and conversions to other media types.
+
+      "Work" shall mean the work of authorship, whether in Source or
+      Object form, made available under the License, as indicated by a
+      copyright notice that is included in or attached to the work
+      (an example is provided in the Appendix below).
+
+      "Derivative Works" shall mean any work, whether in Source or Object
+      form, that is based on (or derived from) the Work and for which the
+      editorial revisions, annotations, elaborations, or other modifications
+      represent, as a whole, an original work of authorship. For the purposes
+      of this License, Derivative Works shall not include works that remain
+      separable from, or merely link (or bind by name) to the interfaces of,
+      the Work and Derivative Works thereof.
+
+      "Contribution" shall mean any work of authorship, including
+      the original version of the Work and any modifications or additions
+      to that Work or Derivative Works thereof, that is intentionally
+      submitted to Licensor for inclusion in the Work by the copyright owner
+      or by an individual or Legal Entity authorized to submit on behalf of
+      the copyright owner. For the purposes of this definition, "submitted"
+      means any form of electronic, verbal, or written communication sent
+      to the Licensor or its representatives, including but not limited to
+      communication on electronic mailing lists, source code control systems,
+      and issue tracking systems that are managed by, or on behalf of, the
+      Licensor for the purpose of discussing and improving the Work, but
+      excluding communication that is conspicuously marked or otherwise
+      designated in writing by the copyright owner as "Not a Contribution."
+
+      "Contributor" shall mean Licensor and any individual or Legal Entity
+      on behalf of whom a Contribution has been received by Licensor and
+      subsequently incorporated within the Work.
+
+   2. Grant of Copyright License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      copyright license to reproduce, prepare Derivative Works of,
+      publicly display, publicly perform, sublicense, and distribute the
+      Work and such Derivative Works in Source or Object form.
+
+   3. Grant of Patent License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      (except as stated in this section) patent license to make, have made,
+      use, offer to sell, sell, import, and otherwise transfer the Work,
+      where such license applies only to those patent claims licensable
+      by such Contributor that are necessarily infringed by their
+      Contribution(s) alone or by combination of their Contribution(s)
+      with the Work to which such Contribution(s) was submitted. If You
+      institute patent litigation against any entity (including a
+      cross-claim or counterclaim in a lawsuit) alleging that the Work
+      or a Contribution incorporated within the Work constitutes direct
+      or contributory patent infringement, then any patent licenses
+      granted to You under this License for that Work shall terminate
+      as of the date such litigation is filed.
+
+   4. Redistribution. You may reproduce and distribute copies of the
+      Work or Derivative Works thereof in any medium, with or without
+      modifications, and in Source or Object form, provided that You
+      meet the following conditions:
+
+      (a) You must give any other recipients of the Work or
+          Derivative Works a copy of this License; and
+
+      (b) You must cause any modified files to carry prominent notices
+          stating that You changed the files; and
+
+      (c) You must retain, in the Source form of any Derivative Works
+          that You distribute, all copyright, patent, trademark, and
+          attribution notices from the Source form of the Work,
+          excluding those notices that do not pertain to any part of
+          the Derivative Works; and
+
+      (d) If the Work includes a "NOTICE" text file as part of its
+          distribution, then any Derivative Works that You distribute must
+          include a readable copy of the attribution notices contained
+          within such NOTICE file, excluding those notices that do not
+          pertain to any part of the Derivative Works, in at least one
+          of the following places: within a NOTICE text file distributed
+          as part of the Derivative Works; within the Source form or
+          documentation, if provided along with the Derivative Works; or,
+          within a display generated by the Derivative Works, if and
+          wherever such third-party notices normally appear. The contents
+          of the NOTICE file are for informational purposes only and
+          do not modify the License. You may add Your own attribution
+          notices within Derivative Works that You distribute, alongside
+          or as an addendum to the NOTICE text from the Work, provided
+          that such additional attribution notices cannot be construed
+          as modifying the License.
+
+      You may add Your own copyright statement to Your modifications and
+      may provide additional or different license terms and conditions
+      for use, reproduction, or distribution of Your modifications, or
+      for any such Derivative Works as a whole, provided Your use,
+      reproduction, and distribution of the Work otherwise complies with
+      the conditions stated in this License.
+
+   5. Submission of Contributions. Unless You explicitly state otherwise,
+      any Contribution intentionally submitted for inclusion in the Work
+      by You to the Licensor shall be under the terms and conditions of
+      this License, without any additional terms or conditions.
+      Notwithstanding the above, nothing herein shall supersede or modify
+      the terms of any separate license agreement you may have executed
+      with Licensor regarding such Contributions.
+
+   6. Trademarks. This License does not grant permission to use the trade
+      names, trademarks, service marks, or product names of the Licensor,
+      except as required for reasonable and customary use in describing the
+      origin of the Work and reproducing the content of the NOTICE file.
+
+   7. Disclaimer of Warranty. Unless required by applicable law or
+      agreed to in writing, Licensor provides the Work (and each
+      Contributor provides its Contributions) on an "AS IS" BASIS,
+      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+      implied, including, without limitation, any warranties or conditions
+      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+      PARTICULAR PURPOSE. You are solely responsible for determining the
+      appropriateness of using or redistributing the Work and assume any
+      risks associated with Your exercise of permissions under this License.
+
+   8. Limitation of Liability. In no event and under no legal theory,
+      whether in tort (including negligence), contract, or otherwise,
+      unless required by applicable law (such as deliberate and grossly
+      negligent acts) or agreed to in writing, shall any Contributor be
+      liable to You for damages, including any direct, indirect, special,
+      incidental, or consequential damages of any character arising as a
+      result of this License or out of the use or inability to use the
+      Work (including but not limited to damages for loss of goodwill,
+      work stoppage, computer failure or malfunction, or any and all
+      other commercial damages or losses), even if such Contributor
+      has been advised of the possibility of such damages.
+
+   9. Accepting Warranty or Additional Liability. While redistributing
+      the Work or Derivative Works thereof, You may choose to offer,
+      and charge a fee for, acceptance of support, warranty, indemnity,
+      or other liability obligations and/or rights consistent with this
+      License. However, in accepting such obligations, You may act only
+      on Your own behalf and on Your sole responsibility, not on behalf
+      of any other Contributor, and only if You agree to indemnify,
+      defend, and hold each Contributor harmless for any liability
+      incurred by, or claims asserted against, such Contributor by reason
+      of your accepting any such warranty or additional liability.
+
+   END OF TERMS AND CONDITIONS
+
+   APPENDIX: How to apply the Apache License to your work.
+
+      To apply the Apache License to your work, attach the following
+      boilerplate notice, with the fields enclosed by brackets "[]"
+      replaced with your own identifying information. (Don't include
+      the brackets!)  The text should be enclosed in the appropriate
+      comment syntax for the file format. We also recommend that a
+      file or class name and description of purpose be included on the
+      same "printed page" as the copyright notice for easier
+      identification within third-party archives.
+
+   Copyright [yyyy] [name of copyright owner]
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+~~~
+
+## 证据摘抄
+
+### 原文 · 代码
+来源 https://github.com/Vchitect/VBench/blob/fd18b3d055cb0fc6f066ca90fe2c3c8cbb698490/vbench/spatial_relationship.py#L68-L70
+定位 fd18b3d0，spatial_relationship.py 第 68–70 行 get_position_score。VBench，Apache-2.0（见该仓库根目录 LICENSE）
+批注 左右共用一个分支。高亮处只比较横、竖距离的大小。横向更大且两框的交并比低于默认阈值 0.1 时，两种方向都能得 1 分。第 108–114 行还允许两个同类框配对。
+~~~
+if locality in 'on the right of' or locality in 'on the left of':
+    if ⟦abs(x_distance) > abs(y_distance)⟧ and iou < iou_threshold:
+        score=1
+~~~
