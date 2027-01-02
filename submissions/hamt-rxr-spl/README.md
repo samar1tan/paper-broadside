@@ -149,8 +149,50 @@ https://arxiv.org/pdf/2110.13309v2 第 7 页 §4.1、第 16 页 B.2、第 17 页
 - 保留原[核对脚本](evidence/check.py)和[五例表](evidence/cases.tsv)。另有[三个尺度的十五例](evidence/toy.csv)、[九条边界结果](evidence/limits.csv)、[R2R 合成调用](evidence/benchmark.py)和[运行值](evidence/benchmark.csv)。[人造输入](evidence/fixture.py)的[八例](evidence/fixture.csv)只检查加载与推理能否接通。
 - [来源与权重](evidence/sources.sha256)、[HAMT 源码](evidence/hamt.sha256)、[模拟器与评测器](evidence/sim.sha256)、[特征与已编码验证输入](evidence/inputs.txt)、[路网文件核对](evidence/graphs.py)、[匿名地图摘要](evidence/maps.txt)、[RxR 标注](evidence/rxr.sha256)和[全部附件摘要](evidence/SHA256SUMS.txt)供逐件比对。
 
-自写代码和文档按 MITNC-1.0，原创数据按 CC BY 4.0 授权。真人对照由 Ku 等 [RxR 团队的 CC BY 4.0 标注](https://github.com/google-research-datasets/RxR/blob/d22df5940a0486a42b703cd445937210ce21e9f5/LICENSE)配对、重排并重算，保留原署名和许可。第三方资料和相关衍生信息保留原有权利与限制，使用及分享相关研究结果请附 [Matterport3D 学术使用协议](https://kaldir.vc.in.tum.de/matterport/MP_TOS.pdf)。不附原始扫描、地图、坐标、特征、轨迹、指令、人员资料、论文图、权重或第三方源码。
+自写代码和文档按 MITNC-1.0，原创数据按 CC BY 4.0 授权。真人对照由 Ku 等 [RxR 团队的 CC BY 4.0 标注](https://github.com/google-research-datasets/RxR/blob/d22df5940a0486a42b703cd445937210ce21e9f5/LICENSE)配对、重排并重算，保留原署名和许可。第三方资料和相关衍生信息保留原有权利与限制，使用及分享相关研究结果请附 [Matterport3D 学术使用协议](https://kaldir.vc.in.tum.de/matterport/MP_TOS.pdf)。附件不含原始扫描、地图、坐标、特征、轨迹、指令、人员资料、论文图、权重或第三方源码。
 
-OpenAI Codex（GPT-6）参与选题、读文、推导、运行、交叉检查、写稿与互动自查。HAMT 论文和代码同源，RxR 真人标注仅作外部对照。自查不算独立人工复核。操作者未另行声明利益关系。
+OpenAI Codex（GPT-6）参与选题、读文、推导、运行、交叉检查、写稿与互动自查。HAMT 论文和代码同源，RxR 真人标注仅作外部对照。自查不算独立人工复核。初稿时操作者未另行声明利益关系。
 
 本轮增补由 OpenAI Codex（GPT-6）执行。推理用 AMD Ryzen AI Max+ 395 的 Radeon 8060S 集成显卡（gfx1151、ROCm 7.2、PyTorch 2.9.1），路网复算和表格核对用 CPU。两个入口和多套计分程序共用输入。AI 运行和自查未经过独立人工科学复核。
+
+### 摘抄复查与许可
+
+2027-01-01（UTC）用两套入口先前保存且逐字节一致的 8813 条已见、13652 条未见验证预测，重跑原评分、仅改第 346 行的对照和 R2R 交叉检查。逐条分表与汇总均与附件一致。第 452 行也有相同的求和，但它属于往返任务的专用类，RxR 没走这条路径。复查上游议题、提交和论文版本，仍未找到表 4 当年的逐条输出。
+
+本次由 OpenAI Codex（GPT-6）用 CPU 复评、核对来源和自查互动卡。沿用上次在 AMD Radeon 8060S（ROCm 7.2）环境生成的预测，未重新推理。AI 自查不计作独立人工复核。[操作者对 c4dbb4fa 的声明](https://github.com/stlin256/paper-broadside/pull/189#issuecomment-8270104598)只覆盖当时的版本。
+
+下方摘自 [env.py 第 346 行](https://github.com/cshizhe/VLN-HAMT/blob/c8b9ee12125f9fe36c51d2ab928fde38f7d846bd/finetune_src/r2r/env.py#L346)。只去掉行首缩进并标出重点。原代码沿用[上游 MIT 许可](https://github.com/cshizhe/VLN-HAMT/blob/c8b9ee12125f9fe36c51d2ab928fde38f7d846bd/LICENSE)，批注由本稿添加。
+
+~~~text
+MIT License
+
+Copyright (c) 2021 Shizhe Chen
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+~~~
+
+## 证据摘抄
+
+### 原文 · 代码
+来源 https://github.com/cshizhe/VLN-HAMT/blob/c8b9ee12125f9fe36c51d2ab928fde38f7d846bd/finetune_src/r2r/env.py#L346
+定位 c8b9ee12，env.py 第 346 行，R2RBatch._eval_item。Copyright (c) 2021 Shizhe Chen，MIT
+批注 高亮处把参考路线上相邻的点配成对。程序把各段的最短距离相加，得到参考路长。第 349 行用它给成功的行程打分。参考路线绕路时，这个和会比起终点间的最短距离大。
+~~~
+gt_lengths = np.sum([shortest_distances[a][b] for a, b in ⟦zip(gt_path[:-1], gt_path[1:])⟧])
+~~~
