@@ -127,7 +127,11 @@ https://aclanthology.org/P19-1181.pdf ACL 2019 第 1864 页表 1、第 1865 页�
 
 R4R 三组共 31062 条，其中 23291 条重访某点，不满足命题前提。主分母是剩下的 7771 条，能换两站的占 1045/7771，约 13.45%。把这些适用且可交换的记录放到全部路线中，占 1045/31062，约 3.36%。按同一划分内同场景、同序列去重后为 1036/7287，约 14.22%。若给每条配套指令同一权重，对应的是 9405/69978。都没有观察模型实际怎么走。
 
-**对“最短路”前提的反向检查。** [R2R 第 4.2 节](https://arxiv.org/pdf/1711.07280#page=5)、[模拟器议题 32 的答复](https://github.com/peteanderson80/Matterport3DSimulator/issues/32#issuecomment-427602882)和 [R4R 说明第 3–9 行](https://github.com/google-research/google-research/blob/b58316bfe718ba898b4a6f332624186b17140061/r4r/README.md#L3-L9)都描述按最短路构造。在这版图上 5790/5798 条的参考长度与最短路之差小于 10⁻⁸ 米。另 8 条都在未见验证集，长出 0.565 至 3.714 米，记录中的两位小数距离与参考长度吻合。7 条删去一个点就能走最短路。删点会改变点集，不能当成换序。这里的零换序来自枚举，不能只套最短路的推导。未查明这 8 条的历史制图或采样条件。
+**对“最短路”前提的反向检查。** [R2R 第 4.2 节](https://arxiv.org/pdf/1711.07280#page=5)、[模拟器议题 32 的答复](https://github.com/peteanderson80/Matterport3DSimulator/issues/32#issuecomment-427602882)和 [R4R 说明第 3–9 行](https://github.com/google-research/google-research/blob/b58316bfe718ba898b4a6f332624186b17140061/r4r/README.md#L3-L9)都描述按最短路构造。在这版图上 5790/5798 条的参考长度与最短路之差小于 10⁻⁸ 米。另 8 条都在未见验证集，长出 0.565 至 3.714 米，记录中的两位小数距离与参考长度吻合。7 条删去一个点就能走最短路。删点会改变点集，不能当成换序。这里的零换序来自枚举，不能只套最短路的推导。
+
+**事后换图核查。** 这 8 条记录的路长没有变，地图更新会让起终点间出现更短的走法。固定这 5798 条 R2R 记录和三米拼接门槛，按时间顺序把[复跑程序](evidence/replay.py)的 --graphs 换成模拟器 2017 年 10 月的四份路网 [c1ec4f0d](https://github.com/peteanderson80/Matterport3DSimulator/tree/c1ec4f0d4d411201453e06e6039c66edd7f83501/connectivity)、[362fb487](https://github.com/peteanderson80/Matterport3DSimulator/tree/362fb487e9c75f97d824cb0f98e57d2ab30e8baf/connectivity)、[31e93ac1](https://github.com/peteanderson80/Matterport3DSimulator/tree/31e93ac18f32664450cd2c15a59a1b56c8a91882/connectivity)、[ee6bd7dd](https://github.com/peteanderson80/Matterport3DSimulator/tree/ee6bd7ddd9a68b591bfbdad5f562de4c3e529feb/connectivity)。末版的 90 个路网文件与主检查逐字节相同。对照输出 references.csv 的 meters 与 shortest，用差值大于 10⁻⁸ 米判定较长。四版分别有 0、4、4、8 条，均无可换两站的 R2R 路线。
+
+重跑原生成器和评分器。按时间最早的一版生成 31067 条 R4R 路线，其中 7776 条不重访，1047 条可交换，共 1217 种。后三版各为 31062、7771、1045、1215。看 alternatives.csv 中 moved 为 2 的行，各版按默认权重都得满分，按三维米数都未满分。四版分开计数。换图足以改变这些统计量，仍不能确定作者当年的采样图，也没复现表 1 的全部规模。
 
 ### 可行的换法中，有没有满分
 
@@ -172,8 +176,233 @@ R4R 三组共 31062 条，其中 23291 条重访某点，不满足命题前提�
 - R2R 逐条结果分为 [1](evidence/r2r-1.csv)、[2](evidence/r2r-2.csv)。R4R 训练分为 [1](evidence/r4r-train-1.csv)、[2](evidence/r4r-train-2.csv)、[3](evidence/r4r-train-3.csv)、[4](evidence/r4r-train-4.csv)、[5](evidence/r4r-train-5.csv)、[6](evidence/r4r-train-6.csv)、[7](evidence/r4r-train-7.csv)、[8](evidence/r4r-train-8.csv)，验证分为 [1](evidence/r4r-val-1.csv)、[2](evidence/r4r-val-2.csv)。例如最接近满分的第 23805 条在训练分表 8。
 - [离线核验](evidence/verify.py)、[附件摘要](evidence/SHA256SUMS.txt)、[资料及代码摘要](evidence/sources.txt)、[输入与生成结果摘要](evidence/inputs.txt)、[路网文件核对](evidence/graphs.py)和[按序号记录的路网摘要](evidence/maps.txt)供逐项对照。
 
-自写程序与文档按 MITNC-1.0、原创数据按 CC BY 4.0 授权。地图、路线及相关衍生信息保留原有权利和限制。本次研究依据 [Matterport3D 学术使用协议](https://kaldir.vc.in.tum.de/matterport/MP_TOS.pdf)，请随相关结果保留此链接。本稿只提供复核所需编号、统计量和摘要，不含地图、坐标、节点名、路线序列、指令、图像、人员资料或第三方源码。
+自写程序与文档按 MITNC-1.0、原创数据按 CC BY 4.0 授权。地图、路线及相关衍生信息保留原有权利和限制。本次研究依据 [Matterport3D 学术使用协议](https://kaldir.vc.in.tum.de/matterport/MP_TOS.pdf)，请随相关结果保留此链接。数据附件只提供复核所需编号、统计量和摘要，不含地图、坐标、节点名、路线序列、指令、图像、人员资料或第三方源码。
 
-OpenAI Codex（GPT-6）参与选题、读文、推导、运行、构造对照、撰稿及互动自查。论文、预印本和作者程序同源，复算及重复运行不算独立人工核查。操作者未另行声明利益关系。
+OpenAI Codex（GPT-6）参与选题、读文、推导、运行、构造对照、撰稿及互动自查。论文、预印本和作者程序同源，复算及重复运行不算独立人工核查。初稿时操作者未另行声明利益关系。
 
 本轮增补也由 OpenAI Codex（GPT-6）完成。全部计分和枚举在 AMD Ryzen AI Max+ 395 的 CPU 上运行，未动用本机 Radeon 8060S 集成显卡。代码与互动复查均为 AI 自查。
+
+### 摘抄复查与许可
+
+2027-01-02（UTC）复查。用原程序和仅改第 84 行的诊断版重跑两套环境。主检查的 36860 条参考、2526 种换序与此前各自环境的结果逐字节一致。[第 71–84 行](https://github.com/google-research/google-research/blob/b58316bfe718ba898b4a6f332624186b17140061/r4r/cls.py#L71-L84)从图中读取边权。两套环境中，图加载器给 72 张图的 17563 条无向边都写入布尔值 True 作为 weight，求和时等于每段 1。这里没有触发缺少权重时的备用值。两版评分器也都重现了合成图的满分和加长后的 12/13。
+
+本次由 OpenAI Codex（GPT-6）用 AMD Ryzen AI Max+ 395 的 CPU 换图复算，并自查互动卡，未用 GPU。未使用 Claude。AI 自查不计独立人工复核。[操作者对 b0c96292 的声明](https://github.com/stlin256/paper-broadside/pull/203#issuecomment-8270108391)只覆盖当时的版本。
+
+下方三行摘自 [cls.py 第 82–84 行](https://github.com/google-research/google-research/blob/b58316bfe718ba898b4a6f332624186b17140061/r4r/cls.py#L82-L84)，Copyright 2026 The Google Research Authors。只去掉共同缩进，添加重点标记和批注。摘抄保留[上游 Apache-2.0 许可](https://github.com/google-research/google-research/blob/b58316bfe718ba898b4a6f332624186b17140061/LICENSE)，不随本稿重新授权。以下是许可全文。
+
+~~~text
+
+                                 Apache License
+                           Version 2.0, January 2004
+                        http://www.apache.org/licenses/
+
+   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+
+   1. Definitions.
+
+      "License" shall mean the terms and conditions for use, reproduction,
+      and distribution as defined by Sections 1 through 9 of this document.
+
+      "Licensor" shall mean the copyright owner or entity authorized by
+      the copyright owner that is granting the License.
+
+      "Legal Entity" shall mean the union of the acting entity and all
+      other entities that control, are controlled by, or are under common
+      control with that entity. For the purposes of this definition,
+      "control" means (i) the power, direct or indirect, to cause the
+      direction or management of such entity, whether by contract or
+      otherwise, or (ii) ownership of fifty percent (50%) or more of the
+      outstanding shares, or (iii) beneficial ownership of such entity.
+
+      "You" (or "Your") shall mean an individual or Legal Entity
+      exercising permissions granted by this License.
+
+      "Source" form shall mean the preferred form for making modifications,
+      including but not limited to software source code, documentation
+      source, and configuration files.
+
+      "Object" form shall mean any form resulting from mechanical
+      transformation or translation of a Source form, including but
+      not limited to compiled object code, generated documentation,
+      and conversions to other media types.
+
+      "Work" shall mean the work of authorship, whether in Source or
+      Object form, made available under the License, as indicated by a
+      copyright notice that is included in or attached to the work
+      (an example is provided in the Appendix below).
+
+      "Derivative Works" shall mean any work, whether in Source or Object
+      form, that is based on (or derived from) the Work and for which the
+      editorial revisions, annotations, elaborations, or other modifications
+      represent, as a whole, an original work of authorship. For the purposes
+      of this License, Derivative Works shall not include works that remain
+      separable from, or merely link (or bind by name) to the interfaces of,
+      the Work and Derivative Works thereof.
+
+      "Contribution" shall mean any work of authorship, including
+      the original version of the Work and any modifications or additions
+      to that Work or Derivative Works thereof, that is intentionally
+      submitted to Licensor for inclusion in the Work by the copyright owner
+      or by an individual or Legal Entity authorized to submit on behalf of
+      the copyright owner. For the purposes of this definition, "submitted"
+      means any form of electronic, verbal, or written communication sent
+      to the Licensor or its representatives, including but not limited to
+      communication on electronic mailing lists, source code control systems,
+      and issue tracking systems that are managed by, or on behalf of, the
+      Licensor for the purpose of discussing and improving the Work, but
+      excluding communication that is conspicuously marked or otherwise
+      designated in writing by the copyright owner as "Not a Contribution."
+
+      "Contributor" shall mean Licensor and any individual or Legal Entity
+      on behalf of whom a Contribution has been received by Licensor and
+      subsequently incorporated within the Work.
+
+   2. Grant of Copyright License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      copyright license to reproduce, prepare Derivative Works of,
+      publicly display, publicly perform, sublicense, and distribute the
+      Work and such Derivative Works in Source or Object form.
+
+   3. Grant of Patent License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      (except as stated in this section) patent license to make, have made,
+      use, offer to sell, sell, import, and otherwise transfer the Work,
+      where such license applies only to those patent claims licensable
+      by such Contributor that are necessarily infringed by their
+      Contribution(s) alone or by combination of their Contribution(s)
+      with the Work to which such Contribution(s) was submitted. If You
+      institute patent litigation against any entity (including a
+      cross-claim or counterclaim in a lawsuit) alleging that the Work
+      or a Contribution incorporated within the Work constitutes direct
+      or contributory patent infringement, then any patent licenses
+      granted to You under this License for that Work shall terminate
+      as of the date such litigation is filed.
+
+   4. Redistribution. You may reproduce and distribute copies of the
+      Work or Derivative Works thereof in any medium, with or without
+      modifications, and in Source or Object form, provided that You
+      meet the following conditions:
+
+      (a) You must give any other recipients of the Work or
+          Derivative Works a copy of this License; and
+
+      (b) You must cause any modified files to carry prominent notices
+          stating that You changed the files; and
+
+      (c) You must retain, in the Source form of any Derivative Works
+          that You distribute, all copyright, patent, trademark, and
+          attribution notices from the Source form of the Work,
+          excluding those notices that do not pertain to any part of
+          the Derivative Works; and
+
+      (d) If the Work includes a "NOTICE" text file as part of its
+          distribution, then any Derivative Works that You distribute must
+          include a readable copy of the attribution notices contained
+          within such NOTICE file, excluding those notices that do not
+          pertain to any part of the Derivative Works, in at least one
+          of the following places: within a NOTICE text file distributed
+          as part of the Derivative Works; within the Source form or
+          documentation, if provided along with the Derivative Works; or,
+          within a display generated by the Derivative Works, if and
+          wherever such third-party notices normally appear. The contents
+          of the NOTICE file are for informational purposes only and
+          do not modify the License. You may add Your own attribution
+          notices within Derivative Works that You distribute, alongside
+          or as an addendum to the NOTICE text from the Work, provided
+          that such additional attribution notices cannot be construed
+          as modifying the License.
+
+      You may add Your own copyright statement to Your modifications and
+      may provide additional or different license terms and conditions
+      for use, reproduction, or distribution of Your modifications, or
+      for any such Derivative Works as a whole, provided Your use,
+      reproduction, and distribution of the Work otherwise complies with
+      the conditions stated in this License.
+
+   5. Submission of Contributions. Unless You explicitly state otherwise,
+      any Contribution intentionally submitted for inclusion in the Work
+      by You to the Licensor shall be under the terms and conditions of
+      this License, without any additional terms or conditions.
+      Notwithstanding the above, nothing herein shall supersede or modify
+      the terms of any separate license agreement you may have executed
+      with Licensor regarding such Contributions.
+
+   6. Trademarks. This License does not grant permission to use the trade
+      names, trademarks, service marks, or product names of the Licensor,
+      except as required for reasonable and customary use in describing the
+      origin of the Work and reproducing the content of the NOTICE file.
+
+   7. Disclaimer of Warranty. Unless required by applicable law or
+      agreed to in writing, Licensor provides the Work (and each
+      Contributor provides its Contributions) on an "AS IS" BASIS,
+      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+      implied, including, without limitation, any warranties or conditions
+      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+      PARTICULAR PURPOSE. You are solely responsible for determining the
+      appropriateness of using or redistributing the Work and assume any
+      risks associated with Your exercise of permissions under this License.
+
+   8. Limitation of Liability. In no event and under no legal theory,
+      whether in tort (including negligence), contract, or otherwise,
+      unless required by applicable law (such as deliberate and grossly
+      negligent acts) or agreed to in writing, shall any Contributor be
+      liable to You for damages, including any direct, indirect, special,
+      incidental, or consequential damages of any character arising as a
+      result of this License or out of the use or inability to use the
+      Work (including but not limited to damages for loss of goodwill,
+      work stoppage, computer failure or malfunction, or any and all
+      other commercial damages or losses), even if such Contributor
+      has been advised of the possibility of such damages.
+
+   9. Accepting Warranty or Additional Liability. While redistributing
+      the Work or Derivative Works thereof, You may choose to offer,
+      and charge a fee for, acceptance of support, warranty, indemnity,
+      or other liability obligations and/or rights consistent with this
+      License. However, in accepting such obligations, You may act only
+      on Your own behalf and on Your sole responsibility, not on behalf
+      of any other Contributor, and only if You agree to indemnify,
+      defend, and hold each Contributor harmless for any liability
+      incurred by, or claims asserted against, such Contributor by reason
+      of your accepting any such warranty or additional liability.
+
+   END OF TERMS AND CONDITIONS
+
+   APPENDIX: How to apply the Apache License to your work.
+
+      To apply the Apache License to your work, attach the following
+      boilerplate notice, with the fields enclosed by brackets "[]"
+      replaced with your own identifying information. (Don't include
+      the brackets!)  The text should be enclosed in the appropriate
+      comment syntax for the file format. We also recommend that a
+      file or class name and description of purpose be included on the
+      same "printed page" as the copyright notice for easier
+      identification within third-party archives.
+
+   Copyright [yyyy] [name of copyright owner]
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+~~~
+
+## 证据摘抄
+
+### 原文 · 代码
+来源 https://github.com/google-research/google-research/blob/b58316bfe718ba898b4a6f332624186b17140061/r4r/cls.py#L82-L84
+定位 b58316bf，cls.py 第 82–84 行 CLS.__call__。Copyright 2026 The Google Research Authors，Apache-2.0（见该仓库根目录 LICENSE）
+批注 第 77–81 行按最近距离算覆盖。若覆盖为 1、两路等长且长度大于 0，高亮的差值就是 0。这里比较总长，没有核对访问次序。
+~~~
+expected = coverage * length(reference)
+score = expected / (expected + ⟦np.abs(expected - length(prediction))⟧)
+return coverage * score
+~~~
