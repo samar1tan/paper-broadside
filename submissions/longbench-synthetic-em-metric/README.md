@@ -111,6 +111,48 @@ https://github.com/wenhaoli-xmu/tokenmix2/blob/b12a3880906c048772df83d07c2bbb7c9
 - [最初的自造对照方案](evidence/protocol-before-run.txt)、[本机模型方案](evidence/protocol-model.txt)、[第三方方案](evidence/protocol-archive.txt)均为各阶段开始前的本地记录，不具备外部时间戳。后加的文字形式、空格、提示检查和历史数据核对属探索性检查。
 - [空格对照脚本](evidence/spacing.py)、[本机中文逐题](evidence/spacing.csv)、[第三方中文逐题](evidence/archive_spacing.csv)记录事后增加的格式检验，均与事前对照分开。只修改普通评分入口第 73 行，另验了错误编号、两个空格、制表符、前导零及双编号等反例。
 - [生成程序](evidence/generate.py)、[调用三版上游](evidence/reproduce.py)、[标准库数字核验](evidence/check.py)、[按原始输入查数](evidence/audit_inputs.py)、[命令和列说明](evidence/GUIDE.md)。最快从本目录执行 python3 -I evidence/check.py。
-- [本机逐题](evidence/rows.csv)和[三版汇总](evidence/scores.csv)，以及[第三方逐题](evidence/archive_rows.csv)和[三版汇总](evidence/archive_scores.csv)。只含编号和数值。来源与字节核对见[论文、代码和数据摘要](evidence/inputs.sha256)、[第三方文件摘要](evidence/archive.sha256)和[附件摘要](evidence/SHA256SUMS.txt)。不附题面、逐题标签、回答原文、权重或第三方程序。
+- [本机逐题](evidence/rows.csv)和[三版汇总](evidence/scores.csv)，以及[第三方逐题](evidence/archive_rows.csv)和[三版汇总](evidence/archive_scores.csv)。只含编号和数值。来源与字节核对见[论文、代码和数据摘要](evidence/inputs.sha256)、[第三方文件摘要](evidence/archive.sha256)和[附件摘要](evidence/SHA256SUMS.txt)。附件不含题面、逐题标签、回答原文、权重或第三方程序。
 - 保留初稿披露。“OpenAI ChatGPT 辅助选题、检索、推导、代码编写、实际执行和起草。三版使用同一组自造输入；非独立第三方复现，未完成独立人工科学复核。投稿者潜在利益关系待确认。”
 - 本次使用 OpenAI Codex（GPT-6）辅助检索、开发、运行、改稿和自查。Qwen 3.5 35B 为被测模型。生成使用 AMD Radeon 8060S（gfx1151，共享内存，主机安装 ROCm 7.2.0），评分和核验用 CPU。未使用 Claude。AI 自查不构成人工独立复核。原创程序和文档按 MITNC-1.0，原创数据按 CC BY 4.0，第三方材料保留原许可。
+
+### 摘抄复查与许可
+
+2027-01-01（UTC）用留存回答重跑三版原程序和第 73 行的整串对照，另核对单空格变体。本机和第三方各 600 行分别复算，六份数表与附件逐字节一致。三处除法写法相同。第 53、65 行分别属于计数、英文检索，中文检索用第 77 行。复查上游议题、提交和论文版本，未找到能确定表 3 当年计分方式的新材料。
+
+本次由 OpenAI Codex（GPT-6）用 CPU 复评、核对来源和自查互动卡。沿用上次在 AMD Radeon 8060S（ROCm 7.2）环境生成的预测，未重新推理。AI 自查不计作独立人工复核。[操作者对 b9d5f122 的声明](https://github.com/stlin256/paper-broadside/pull/175#issuecomment-8270101834)只覆盖当时的版本。
+
+下方摘自 [metrics.py 第 77 行](https://github.com/THUDM/LongBench/blob/26505c81c149b0b6232e9e1ae4e9bac2477f0397/metrics.py#L77)。只去掉行首缩进并标出重点。原代码沿用[上游 MIT 许可](https://github.com/THUDM/LongBench/blob/26505c81c149b0b6232e9e1ae4e9bac2477f0397/LICENSE)，批注由本稿添加。
+
+~~~text
+MIT License
+
+Copyright (c) 2023 THU-KEG & Zhipu AI
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+~~~
+
+## 证据摘抄
+
+### 原文 · 代码
+来源 https://github.com/THUDM/LongBench/blob/26505c81c149b0b6232e9e1ae4e9bac2477f0397/metrics.py#L77
+定位 26505c81，metrics.py 第 77 行，retrieval_zh_score。Copyright (c) 2023 THU-KEG & Zhipu AI，MIT
+批注 第 72 行从整条回答里找出连续数字串。分母按出现次数计，重复也算。两个不同编号各出现一次，只有一个命中就得半分。没有数字得零。
+~~~
+final_score = 0.0 if len(numbers) == 0 else ⟦right_num / len(numbers)⟧
+~~~
