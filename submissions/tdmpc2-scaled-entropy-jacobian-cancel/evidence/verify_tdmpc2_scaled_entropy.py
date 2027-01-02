@@ -1,249 +1,534 @@
-#!/usr/bin/env python3
-"""Verify TD-MPC2 policy prior `scaled_entropy` Jacobian cancellation and pole.
-
-Paper: TD-MPC2: Scalable, Robust World Models for Continuous Control
-  arXiv:2310.16828v2 (submitted 2023-10-25, revised 2024-03-21, ICLR 2024)
-  Accessed: 2026-12-30
-  Section 3.1 Eq. (4) (policy objective), Section 3.3 (Action masking),
-  Appendix "Policy prior" / Table 6 (entropy_coef = 1e-4, log_std in [-10, 2]).
-
-Code: https://github.com/nicklashansen/tdmpc2
-  Commit: 332f19e4aba4bffe2dc736f45ea7f7bdc585903a (pushed 2026-10-20)
-  Files:
-    - tdmpc2/common/world_model.py:160-186 (WorldModel.pi)
-    - tdmpc2/common/math.py:16-29 (gaussian_logprob, squash)
-    - tdmpc2/tdmpc2.py:219-227 (TDMPC2.update_pi)
-    - tdmpc2/config.yaml:45-47 (log_std_min=-10, log_std_max=2, entropy_coef=1e-4)
-
-Zero-dependency Python 3.9+ reproduction (stdlib only, fully offline).
-Note: This reproduces the exact scalar formulas in WorldModel.pi and
-TDMPC2.update_pi without running full TD-MPC2 RL training (torchrl/MuJoCo
-not executed).
-License: MITNC-1.0 (No Claude)
-"""
-
+"""Validate TD-MPC2 evidence with Python 3.10+ and the standard library only."""
+from fractions import Fraction
+from pathlib import Path
+from hashlib import sha256
+from itertools import product
+from statistics import mean, median, stdev
+import csv
 import math
-import random
-from typing import List, Optional, Tuple
+import re
+import struct
 
-HALF_LOG_2PI = 0.9189385175704956  # exact literal from tdmpc2/common/math.py:19
-EPS_DENOM = 1e-8                   # exact literal from world_model.py:178
-EPS_SQUASH = 1e-6                  # exact literal from math.py:27
+HERE = Path(__file__).resolve().parent
 
 
-def tdmpc2_pi_entropy_terms(
-    mu: List[float],
-    log_std: List[float],
-    eps: List[float],
-    action_dims: Optional[float] = None,
-) -> Tuple[float, float, float, float, float]:
-    """Exact scalar mirror of WorldModel.pi (lines 168-185) + math.py (16-29).
-
-    Returns:
-        (lp_before, lp_after, code_scaled_entropy, true_entropy, dim_scaled_true_entropy)
-    """
-    d = len(mu)
-    assert len(log_std) == d and len(eps) == d
-    size = float(d) if action_dims is None else float(action_dims)
-
-    # math.gaussian_logprob(eps, log_std)
-    lp_before = sum(-0.5 * e * e - ls - HALF_LOG_2PI for e, ls in zip(eps, log_std))
-    scaled_log_prob = lp_before * size
-
-    # Reparameterization + math.squash(mean, action, log_prob)
-    jac = 0.0
-    for m, ls, e in zip(mu, log_std, eps):
-        u = m + e * math.exp(ls)
-        a = math.tanh(u)
-        one_minus = max(0.0, 1.0 - a * a)
-        jac += math.log(one_minus + EPS_SQUASH)
-    lp_after = lp_before - jac
-
-    # world_model.py:178, 183-184
-    entropy_scale = scaled_log_prob / (lp_after + EPS_DENOM)
-    code_scaled_entropy = -lp_after * entropy_scale
-    true_entropy = -lp_after
-    dim_scaled_true_entropy = size * true_entropy
-    return lp_before, lp_after, code_scaled_entropy, true_entropy, dim_scaled_true_entropy
+def need(ok, tag):
+    if not ok:
+        raise ValueError(str(tag))
 
 
-def analytic_grads_mu0_ls0(
-    mu: List[float],
-    log_std: List[float],
-    eps: List[float],
-    action_dims: Optional[float] = None,
-) -> Tuple[float, float, float, float]:
-    """Analytic d/d(mu[0]) and d/d(log_std[0]) for code_scaled_entropy and true_entropy."""
-    d = len(mu)
-    size = float(d) if action_dims is None else float(action_dims)
-    lp0, lp1, _, _, _ = tdmpc2_pi_entropy_terms(mu, log_std, eps, action_dims)
-
-    u0 = mu[0] + eps[0] * math.exp(log_std[0])
-    a0 = math.tanh(u0)
-    om0 = 1.0 - a0 * a0
-    djac_du0 = (-2.0 * a0 * om0) / (om0 + EPS_SQUASH) if om0 > 0.0 else 0.0
-    dlp1_dmu0 = -djac_du0
-    dlp1_dls0 = -1.0 - djac_du0 * eps[0] * math.exp(log_std[0])
-    dlp0_dls0 = -1.0
-
-    # f = -size * lp0 * lp1 / (lp1 + c), where c = 1e-8
-    denom = lp1 + EPS_DENOM
-    df_dlp1 = -size * lp0 * EPS_DENOM / (denom * denom)
-    df_dlp0 = -size * lp1 / denom
-
-    code_dmu0 = df_dlp1 * dlp1_dmu0
-    code_dls0 = df_dlp0 * dlp0_dls0 + df_dlp1 * dlp1_dls0
-    true_dmu0 = -dlp1_dmu0
-    true_dls0 = -dlp1_dls0
-    return code_dmu0, code_dls0, true_dmu0, true_dls0
+def close(x, y, tol=1e-10):
+    need(math.isfinite(x) and math.isfinite(y) and abs(x-y) <= tol * max(1., abs(y)),
+         (x, y, tol))
 
 
-def central_diff(fn, val: float, h: float) -> float:
-    return (fn(val + h) - fn(val - h)) / (2.0 * h)
+def manifest(name):
+    result = {}
+    for line in (HERE / name).read_text(encoding="utf-8").splitlines():
+        h, key = line.split("  ", 1)
+        need(re.fullmatch("[0-9a-f]{64}", h) and key not in result, key)
+        result[key] = h
+    return result
 
 
-def run_case(label: str, d: int, mu_val: float, ls_val: float, eps_val: float, h: float = 1e-6) -> None:
-    mu = [mu_val] * d
-    ls = [ls_val] * d
-    eps = [eps_val] * d
-    lp0, lp1, code_se, true_e, dim_true_e = tdmpc2_pi_entropy_terms(mu, ls, eps)
-    code_dmu_a, code_dls_a, true_dmu_a, true_dls_a = analytic_grads_mu0_ls0(mu, ls, eps)
-
-    def f_code_mu(x: float) -> float:
-        m = list(mu)
-        m[0] = x
-        return tdmpc2_pi_entropy_terms(m, ls, eps)[2]
-
-    def f_code_ls(x: float) -> float:
-        l_ = list(ls)
-        l_[0] = x
-        return tdmpc2_pi_entropy_terms(mu, l_, eps)[2]
-
-    code_dmu_n = central_diff(f_code_mu, mu[0], h)
-    code_dls_n = central_diff(f_code_ls, ls[0], h)
-    residual = abs(code_se - (-d * lp0))
-    closed_form_err = abs(d * lp0 * EPS_DENOM / (lp1 + EPS_DENOM))
-
-    print(
-        f"[{label}] d={d}, mu={mu_val:.6f}, log_std={ls_val:.4f}, "
-        f"eps={eps_val:.4f}, tanh(u)={math.tanh(mu_val + eps_val * math.exp(ls_val)):.4f}"
-    )
-    print(f"  lp_before={lp0:.6f}, lp_after={lp1:.6f}")
-    print(f"  true_entropy(-lp_after)     = {true_e:+.6f}")
-    print(f"  d * true_entropy            = {dim_true_e:+.6f}")
-    print(
-        f"  code scaled_entropy         = {code_se:+.6f}  "
-        f"(vs -d*lp_before={-d * lp0:+.6f}, |diff|={residual:.3e}, formula={closed_form_err:.3e})"
-    )
-    print(
-        f"  d/d(mu[0]):      true={true_dmu_a:+.6f}, d*true={d * true_dmu_a:+.6f}, "
-        f"code(analytic)={code_dmu_a:+.6e}, code(cd h={h:.0e})={code_dmu_n:+.6e}"
-    )
-    print(
-        f"  d/d(log_std[0]): true={true_dls_a:+.6f}, d*true={d * true_dls_a:+.6f}, "
-        f"code(analytic)={code_dls_a:+.6e}, code(cd h={h:.0e})={code_dls_n:+.6e}"
-    )
+def integrity():
+    hashes = manifest("outputs.sha256")
+    checked = {p.name for p in HERE.iterdir() if p.is_file() and p.name != "outputs.sha256"}
+    need(set(hashes) == checked, "inventory")
+    for k, v in hashes.items():
+        need(sha256((HERE / k).read_bytes()).hexdigest() == v, k)
 
 
-def box_muller_pair(rng: random.Random) -> Tuple[float, float]:
-    u1 = max(rng.random(), 1e-12)
-    u2 = rng.random()
-    r = math.sqrt(-2.0 * math.log(u1))
-    theta = 2.0 * math.pi * u2
-    return r * math.cos(theta), r * math.sin(theta)
+def numeric(name, columns, keys):
+    names = columns.split()
+    result = {}
+    with (HERE / name).open(encoding="utf-8", newline="") as f:
+        rows = csv.reader(f)
+        need(next(rows) == names, name)
+        for values in rows:
+            need(len(values) == len(names), (name, len(values)))
+            key = tuple(int(t) for t in values[:keys])
+            numbers = list(map(float, values[keys:]))
+            need(all(map(math.isfinite, numbers)) and key not in result, (name, key))
+            result[key] = numbers
+    return result
 
 
-def main() -> None:
-    print("=== TD-MPC2 WorldModel.pi scaled_entropy verification (stdlib only) ===")
-    # 1. Normal control: mu=0, eps=0 => tanh(u)=0, Jacobian ~ 0, lp_before ~ lp_after
-    run_case("CONTROL", d=6, mu_val=0.0, ls_val=0.0, eps_val=0.0)
-    print()
+def single(x):
+    return struct.unpack("<f", struct.pack("<f", x))[0]
 
-    # 2. Counterexample A: moderately saturated action (tanh(2.0) = 0.9640)
-    run_case("COUNTEREXAMPLE_SATURATED", d=6, mu_val=2.0, ls_val=0.0, eps_val=0.0)
-    print()
 
-    # 3. Counterexample B: high-dim locomotion (Dog d=38, mu=1.5, ls=0.5, eps=0.0)
-    run_case("COUNTEREXAMPLE_DOG_DIM38", d=38, mu_val=1.5, ls_val=0.5, eps_val=0.0)
-    print()
+C = 0.9189385175704956
+DELTA = 1e-8
+TASKS = (1, 2, 3)
+SEEDS = range(1, 6)
+STEPS = range(0, 50001, 10000)
+RUNS = set(product(TASKS, SEEDS, (0, 1))) | {(1, 1, 2)}
 
-    # 4. Counterexample C: exact zero-crossing pole (lp_after = 0 at typical action tanh(u)=0.7753)
-    mu_pole = math.atanh(math.sqrt(1.0 - math.exp(-HALF_LOG_2PI) + EPS_SQUASH))
-    run_case("COUNTEREXAMPLE_POLE_EXACT", d=6, mu_val=mu_pole, ls_val=0.0, eps_val=0.0, h=1e-10)
-    print()
-    run_case("COUNTEREXAMPLE_POLE_OFFSET_1E-4", d=6, mu_val=mu_pole + 1e-4, ls_val=0.0, eps_val=0.0, h=1e-7)
-    print()
 
-    # 5. Exact algebraic identity check across varying d, mu, log_std, eps
-    rng = random.Random(20261230)
-    max_id_err = 0.0
-    for d in (1, 4, 6, 21, 38):
-        for _ in range(10):
-            mu = [rng.gauss(0.0, 1.5) for _ in range(d)]
-            ls = [rng.uniform(-4.0, 1.5) for _ in range(d)]
-            eps = [rng.gauss(0.0, 1.0) for _ in range(d)]
-            lp0, lp1, code_se, _, _ = tdmpc2_pi_entropy_terms(mu, ls, eps)
-            expected = -d * lp0 * lp1 / (lp1 + EPS_DENOM)
-            max_id_err = max(max_id_err, abs(code_se - expected))
-    print(
-        f"[IDENTITY_CHECK] 50 random cases across d in {{1,4,6,21,38}}: "
-        f"max |code_se - (-d*lp0*lp1/(lp1+1e-8))| = {max_id_err:.3e}"
-    )
-    print()
+def prescribed():
+    yield 6, 0., 0., 0.
+    yield 6, 2., 0., 0.
+    for multiple in (0, -.5, -2., -.99, -1.01, 1e5):
+        j = -C - multiple * DELTA / 6
+        yield 6, math.atanh(math.sqrt(1 + 1e-6 - math.exp(j))), 0., 0.
+    yield 6, .5, -.2, .75
+    yield 1, -1., -1., .5
+    yield 2, 1., .25, -1.
+    yield 38, 1.5, .5, 0.
 
-    # 6. Random batch statistics (d=6, mu~N(0, 1.5^2), log_std=0.0, N=4096)
-    rng = random.Random(42)
-    n_samples = 4096
-    sign_mismatch = 0
-    near_zero_01 = 0
-    near_zero_001 = 0
-    sum_true = 0.0
-    sum_dim_true = 0.0
-    sum_code = 0.0
-    for _ in range(n_samples):
-        mu, eps = [], []
-        for _ in range(3):
-            a, b = box_muller_pair(rng)
-            mu.extend([1.5 * a, 1.5 * b])
-            c, e = box_muller_pair(rng)
-            eps.extend([c, e])
-        ls = [0.0] * 6
-        _, lp1, code_se, true_e, dim_true_e = tdmpc2_pi_entropy_terms(mu, ls, eps)
-        if code_se * true_e < 0.0:
-            sign_mismatch += 1
-        if abs(lp1) < 0.1:
-            near_zero_01 += 1
-        if abs(lp1) < 0.01:
-            near_zero_001 += 1
-        sum_true += true_e
-        sum_dim_true += dim_true_e
-        sum_code += code_se
-    print(f"[MONTE_CARLO] d=6, mu~N(0,1.5^2), log_std=0.0, N={n_samples} (stdlib Box-Muller):")
-    print(f"  sign(code_scaled_entropy) != sign(true_entropy): {sign_mismatch}/{n_samples} ({100.0 * sign_mismatch / n_samples:.1f}%)")
-    print(f"  |lp_after| < 0.1:  {near_zero_01}/{n_samples} ({100.0 * near_zero_01 / n_samples:.2f}%)")
-    print(f"  |lp_after| < 0.01: {near_zero_001}/{n_samples} ({100.0 * near_zero_001 / n_samples:.2f}%)")
-    print(
-        f"  mean(true_entropy)={sum_true / n_samples:+.4f}, "
-        f"mean(d*true_entropy)={sum_dim_true / n_samples:+.4f}, "
-        f"mean(code_scaled_entropy)={sum_code / n_samples:+.4f}"
-    )
-    print()
 
-    # 7. Related context (not primary claim): multitask masked zero dims in same block (world_model.py:160-168)
-    lp0_full, _, code_full, true_full, _ = tdmpc2_pi_entropy_terms(
-        mu=[0.0] * 6, log_std=[0.0] * 6, eps=[0.0] * 6, action_dims=1.0
-    )
-    lp0_valid, _, code_valid, true_valid, _ = tdmpc2_pi_entropy_terms(
-        mu=[0.0], log_std=[0.0], eps=[0.0], action_dims=1.0
-    )
-    print("[RELATED_MULTITASK_MASK] A_valid=1 padded to A_max=6 (mu=0, log_std=0, eps=0):")
-    print(f"  valid-only (d=1):   lp_before={lp0_valid:+.6f}, true_entropy={true_valid:+.6f}, code_scaled_entropy={code_valid:+.6f}")
-    print(f"  masked 5 zeros (6): lp_before={lp0_full:+.6f}, true_entropy={true_full:+.6f}, code_scaled_entropy={code_full:+.6f}")
-    print(
-        f"  spurious shift from 5 masked dims = {true_full - true_valid:+.6f} "
-        f"(5 * 0.5*ln(2pi) - 5*ln(1+1e-6) = {5 * (HALF_LOG_2PI - math.log(1 + EPS_SQUASH)):+.6f})"
-    )
+def ratios():
+    # q = L / 1e-8. Keep its arithmetic exact and independent of device rounding.
+    for q, expected in [(0, 0), (Fraction(-1, 2), -1), (-2, 2),
+                        (Fraction(-99, 100), -99), (Fraction(-101, 100), 101)]:
+        need(Fraction(q) / (q + 1) == expected, q)
+    for n in (10, 1000, 1000000):
+        for sign in (-1, 1):
+            q = -1 + Fraction(sign, n)
+            need(q / (q + 1) == 1 - sign*n, "one-sided limits")
+    # Numerator does not vanish at q = -1 when G = -6C.
+    need(-36*C != 0 and Fraction(-1) + 1 == 0, "pole")
+    # In this six-dimensional example, FP32 G and J close to -5.5 are on
+    # the same binary grid. Subtraction cannot produce the real pole there.
+    gap = 2.0**-21
+    g = single(-6*C)
+    need(-8 < g < -4 and g % gap == 0 and gap > single(DELTA), "spacing")
+    need(single(g + DELTA) == g and single(g-gap) != g, "rounding")
+    print("binary32, in (-8, -4) adjacent gap", gap)
+    mu = list(prescribed())[2][1]
+    a = math.tanh(mu)
+    b = 2*a*(1-a*a)/(1-a*a+1e-6)
+    print("L=0: S=0, finite d_mu=%.9g. Pole at L=-1e-8 for G=-6C." % (36*C*b/DELTA))
+
+
+def differences():
+    # Reconstruct an exact target in 90-digit arithmetic. Perturb just one mean.
+    from decimal import Decimal as D, localcontext
+    with localcontext() as ctx:
+        ctx.prec = 90
+        c, delta, jitter = D(str(C)), D("1e-8"), D("1e-6")
+        g = -6*c
+        for label in ("0", "-0.5", "-2", "-0.99", "-1.01"):
+            target = D(label)*delta
+            j = (g - target)/6
+            a = (1+jitter-j.exp()).sqrt()
+            mu = ((1+a)/(1-a)).ln()/2
+
+            def score(u):
+                t = (2*u).exp()
+                y = (t-1)/(t+1)
+                lp = g - (5*j + (1-y*y+jitter).ln())
+                return -lp * (6*g/(lp+delta))
+
+            b = 2*a*(1-a*a)/(1-a*a+jitter)
+            derivative = -6*g*delta*b/(target+delta)**2
+            need(abs(score(mu) + 6*g*target/(target+delta)) < D("1e-65"), "target")
+            for step in (D("1e-21"), D("1e-23")):
+                central = (score(mu+step)-score(mu-step))/(2*step)
+                need(abs(central/derivative-1) < D("1e-20"), "finite difference")
+            print("90-digit construction, L/delta", label, "S, numerical derivative",
+                  float(score(mu)), float(central))
+
+
+def probes():
+    rows = numeric("probes.csv", "case device bits version d mu logstd noise action G L S d_mu d_logstd", 4)
+    need(set(rows) == set(product(range(1, 13), (0, 1), (32, 64), range(4))), "probe grid")
+    for i, values in enumerate(prescribed(), 1):
+        d, m, ls, eps = values
+        for dev, bits, v in product((0, 1), (32, 64), range(4)):
+            dim, mu, t, z, a, g, lp, s, dm, dl = rows[i, dev, bits, v]
+            tol = 1e-10 if bits == 64 else 8e-6
+            need((d, eps) == (dim, z), i)
+            close(mu, m, tol)
+            close(t, ls, tol)
+            noise = z*math.exp(t)
+            close(a, math.tanh(mu + noise), tol)
+            close(g, d*(-z*z/2 - t - C), tol)
+            j = d * math.log(max(0, 1 - a*a) + 1e-6)
+            close(lp, g - j, tol)
+            b = 2*a*(1-a*a)/(1-a*a+1e-6)
+            if v == 0:
+                # Use observed L in this ill-conditioned ratio. L itself is checked above.
+                ratio = lp / (lp + DELTA)
+                k = -d*g*DELTA/(lp + DELTA)**2
+                close(s, -d*g*ratio, tol)
+                # In case 8, two large FP32 terms cancel in the backward pass.
+                grad_tol = (0.004 if i == 8 else 5e-5) if bits == 32 else 1e-9
+                close(dm, k*b, grad_tol)
+                close(dl, d*ratio + k*(b*noise-1), grad_tol)
+            else:
+                legacy_c = math.log(2*math.pi)/2 if v == 3 else C
+                close(s, -d*(g+d*C-legacy_c)+j, tol)
+                close(dm, -b, tol)
+                close(dl, d - b*noise, tol)
+            need(rows[i, dev, bits, 0][:7] == rows[i, dev, bits, v][:7], "non-target change")
+            if v == 2:
+                for x, y in zip(rows[i, dev, bits, 1][7:], (s, dm, dl)):
+                    close(x, y, tol)
+    # The finite controls below are about a single draw, not a policy entropy.
+    close(rows[2, 0, 64, 0][7], 33.0817866, 1e-8)
+    close(-6*rows[2, 0, 64, 0][6], -62.317902, 1e-7)
+    close(rows[4, 0, 64, 0][7], -33.0818, 2e-5)
+    close(rows[5, 0, 64, 0][7], 66.1636, 2e-5)
+    for dev in (0, 1):
+        for bits in (64, 32):
+            r = rows[3, dev, bits, 0]
+            print("device", dev, "bits", bits, "target zero, actual L, S, d_mu", *r[6:9])
+    print("probes", len(rows), "checked")
+
+
+def suite():
+    keys = {(test, bits, time, dim, multi) for test, bits, (dim, multi)
+            in product(range(3), (32, 64), ((1, 0), (3, 0), (6, 0), (3, 1)))
+            for time in ((0, 1) if test == 0 else (1,))}
+    for v in (0, 1):
+        rows = numeric(f"test{v}.csv", "test bits time_batch dim multi passed", 5)
+        need(set(rows) == keys, "suite grid")
+        for key, (result,) in rows.items():
+            need(result == int(bool(v) or key[0] == 2), key)
+        print("PR95 suite, variant", v, "passed", int(sum(x[0] for x in rows.values())), "/ 32")
+
+
+def returns():
+    eps = numeric("episodes.csv", "task seed version step updates ep length reward", 6)
+    checkpoints = numeric("points.csv", "task seed version step updates mean", 5)
+    pairs = numeric("pairs.csv", "task seed step base proposal delta", 3)
+    summary = numeric("summary.csv", "task step seeds base proposal mean_delta median_delta "
+                      "sd_delta lo hi positive", 2)
+    sensitivity = numeric("omit_one.csv", "task omit base proposal delta", 2)
+    need(len(sensitivity) == 15, "leave-one-out checks")
+    need((len(eps), len(checkpoints), len(pairs), len(summary)) == (930, 186, 90, 18), "counts")
+    result = {}
+    for key, s in product(RUNS, STEPS):
+        point = (*key, s, max(0, s - 1))
+        acc = 0.0
+        for i in SEEDS:
+            length, reward = eps[(*point, i)]
+            need(length == 500 and 0 <= reward <= 1000, "episode")
+            need(reward == single(reward), "reward precision")
+            if s == 0 or key[-1] == 2:
+                need(eps[(*point, i)] == eps[(*key[:2], 0, *point[3:], i)], "paired control")
+            acc = single(acc + reward)
+        expected = single(acc / 5)
+        need(checkpoints[point] == [expected], (point, "mean"))
+        result[(*key, s)] = expected
+    for task, s in product(TASKS, STEPS):
+        base, other, deltas = [], [], []
+        for k in SEEDS:
+            x, y = (result[task, k, v, s] for v in (0, 1))
+            need(pairs[task, k, s] == [x, y, y-x], "pair")
+            base.append(x)
+            other.append(y)
+            deltas.append(y-x)
+        stats = [5, mean(base), mean(other), mean(deltas), median(deltas), stdev(deltas),
+                 min(deltas), max(deltas), sum(d > 0 for d in deltas)]
+        for x, y in zip(summary[task, s], stats, strict=True):
+            close(x, y)
+        if s == 50000:
+            subset = []
+            for k in SEEDS:
+                for j, data in enumerate([base, other, deltas]):
+                    target = (sum(data)-data[k-1])/4
+                    close(sensitivity[task, k][j], target)
+                subset.append(sensitivity[task, k][2])
+            print("omit one at a time", task, min(subset), max(subset))
+            print("task", task, "endpoints", *(round(x, 5) for x in stats),
+                  "deltas", *(round(x, 5) for x in deltas))
+    for v in (0, 1):
+        items = [eps[3, k, v, 50000, 49999, t][1] for k in SEEDS for t in SEEDS]
+        need(len(items) == 25 and all(x.is_integer() for x in items), "reacher endpoints")
+        print("reacher-easy version", v, "zero endpoints /25", items.count(0),
+              "median across 25 episodes", median(items))
+    a, b = [[eps[3, 1, v, 50000, 49999, t][1] for t in SEEDS] for v in (0, 1)]
+    print("reacher-easy seed 1 end", a, b, "contributions to mean change",
+          [(y-x)/5 for x, y in zip(a, b)])
+    print("episode rows", len(eps), "including 30 in a separate A/A repeat")
+
+
+def states():
+    digests = manifest("states.sha256")
+    names = ["model-" + str(x) for x in STEPS] + ["warm-2501", "eval-resets",
+                                                 "final-after-extra-step"]
+    need(len(digests) == len(names)*len(RUNS), "hash count")
+    for task, k, v in RUNS:
+        for tag in names:
+            a = digests[f"{task}-{k}-0/{tag}"]
+            b = digests[f"{task}-{k}-{v}/{tag}"]
+            control = tag in ("model-0", "warm-2501", "eval-resets")
+            need((a == b) == (v != 1 or control), (task, k, v, tag))
+    for task in TASKS:
+        for tag in ("model-0", "warm-2501"):
+            need(len({digests[f"{task}-{k}-0/{tag}"] for k in SEEDS}) == 5, "seed diversity")
+    print("initial, warm-up and evaluation-reset digests agree across each pair")
+
+
+def resets():
+    headers = "task seed step ep ordinal dim " + " ".join(f"x{i}" for i in range(24))
+    data = numeric("resets.csv", headers, 4)
+    need(len(data) == 525, "reset table size")
+    digests = manifest("states.sha256")
+    total = 0
+    for task, seed in product(TASKS, SEEDS):
+        ordinary, shifted = sha256(), sha256()
+        width = (17, 24, 6)[task-1]
+        distances = []
+        for t, step in enumerate(STEPS):
+            for ep in range(0 if step else 1, 6):
+                rank, n, *x = data.pop((task, seed, step, ep))
+                need(n == width and rank == 25*t+ep-1, "reset sequence")
+                need(len(x) == 24 and not any(x[width:]), "reset padding")
+                obs = struct.pack(f"<{width}f", *x[:width])
+                if ep:
+                    ordinary.update(obs)
+                    total += 1
+                if not step or ep < 5:
+                    shifted.update(obs)
+                if ep and task == 3 and step == 50000:
+                    distances.append(math.hypot(*struct.unpack("<6f", obs)[2:4]))
+        if distances:
+            print("reacher-easy seed", seed, "final initial distances", *distances)
+        for j, k, v in RUNS:
+            if (j, k) == (task, seed):
+                expected = digests[f"{task}-{seed}-{v}/eval-resets"]
+                need(ordinary.hexdigest() == expected != shifted.hexdigest(), "reset digest")
+    need(not data and total == 450, "initial observations")
+    print("450 initial observations, 15 matching reset streams, none match after one omission")
+
+
+def actor():
+    data = {}
+    for task in TASKS:
+        rows = numeric(f"actor{task}.csv", "task seed version end updates draws min_abs_L min_abs_den "
+                       "zeros le_1em6 le_1em4 le_1em2 min_S max_S avg_S avg_H max_grad clip_count bad", 4)
+        need(all(k[0] == task for k in rows), "wrong task")
+        data.update(rows)
+    need(len(data) == 3100, "actor rows")
+    for key, end in product(RUNS, range(500, 50001, 500)):
+        row = data[(*key, end)]
+        n, count, lp, den, z, c6, c4, c2, lo, hi, s, h, gn, clips, bad = row
+        need(n == 500 and count == n * 64 * 4 and bad == 0, "draw counts or nonfinite data")
+        need(0 <= z <= c6 <= c4 <= c2 <= count and 0 <= clips <= n, "threshold counts")
+        need(all(x.is_integer() for x in (z, c6, c4, c2, clips)), "integer counts")
+        need(lp >= 0 and den >= 0 and abs(lp-den) <= DELTA * 2.1, "denominator")
+        need((z > 0) == (lp == 0) and (gn > 20) == (clips > 0), "trigger")
+        for t, c in ((1e-6, c6), (1e-4, c4), (1e-2, c2)):
+            need((den <= single(t)) == (c > 0), "min vs count")
+        need(gn >= 0 and lo <= s <= hi, "actor range")
+        if key[-1] == 2:
+            need(row == data[(1, 1, 0, end)], "repeat gradients")
+    for v in (0, 1):
+        rows = [r for k, r in data.items() if k[2] == v]
+        sums = [int(sum(r[i] for r in rows)) for i in (0, 1, 4, 5, 6, 7, 13, 14)]
+        need(sums[:2] == [750000, 192000000], "sample total")
+        print("version", v, "updates, draws, zeros, near counts, clips, bad:", sums,
+              "min |L|, |L+delta|", *(min(x[i] for x in rows) for i in (2, 3)),
+              "max preclip norm", max(x[12] for x in rows))
+
+    repeat_trials(data)
+
+
+def repeat_trials(initial):
+    points = numeric("points.csv", "task seed version step updates mean", 5)
+    pairs = numeric("pairs.csv", "task seed step base proposal delta", 3)
+    original = numeric("episodes.csv", "task seed version step updates ep length reward", 6)
+    eps = numeric("repeat_episodes.csv", "repeat version step updates ep length reward", 5)
+    p = numeric("repeat_points.csv", "repeat version step updates mean", 4)
+    seg = numeric("repeat_actor.csv", "repeat version end updates draws min_abs_L min_abs_den "
+                  "zeros le_1em6 le_1em4 le_1em2 min_S max_S avg_S avg_H max_grad clip_count bad", 3)
+    digests = manifest("repeat_states.sha256")
+    first = manifest("states.sha256")
+    names = ["model-" + str(x) for x in STEPS] + ["warm-2501", "eval-resets",
+                                                 "final-after-extra-step"]
+    need((len(eps), len(p), len(seg), len(digests)) == (180, 36, 600, 54), "repeat data")
+    outcomes = {(0, v): points[3, 3, v, 50000, 49999][0] for v in range(2)}
+    signatures = {}
+    for rep, v in product((1, 2, 3), range(2)):
+        same = [digests[f"{rep}-{v}/{k}"] == first[f"3-3-{v}/{k}"] for k in names]
+        need(same[0] and same[6] and same[7], "starting conditions")
+        trajectory = []
+        different = []
+        for t in STEPS:
+            s = max(0, t-1)
+            acc = 0.0
+            for e in range(1, 6):
+                row = eps[rep, v, t, s, e]
+                need(row[0] == 500 and row[1].is_integer() and 0 <= row[1] <= 1000,
+                     "repeat reward")
+                acc += row[1]
+                if row != original[3, 3, v, t, s, e]:
+                    different.append(t)
+            need(p[rep, v, t, s] == [single(acc/5)], "repeat mean")
+            trajectory.append(single(acc/5))
+        outcomes[rep, v] = trajectory[-1]
+        need(0 not in different, "starting evaluations")
+        differ = []
+        for end in range(500, 50001, 500):
+            row = seg[rep, v, end]
+            n, count, lp, den, z, c6, c4, c2, lo, hi, s, h, gn, clips, bad = row
+            need(n == 500 and count == 128000 and bad == 0, "repeat samples")
+            need(0 <= z <= c6 <= c4 <= c2 <= count and 0 <= clips <= n, "threshold counts")
+            need(all(x.is_integer() for x in (z, c6, c4, c2, clips)), "integer counts")
+            need(lp >= 0 and den >= 0 and abs(lp-den) <= DELTA * 2.1, "denominator")
+            need((z > 0) == (lp == 0) and (gn > 20) == (clips > 0), "trigger")
+            need(gn >= 0 and lo <= s <= hi, "actor range")
+            for t, c in ((1e-6, c6), (1e-4, c4), (1e-2, c2)):
+                need((den <= single(t)) == (c > 0), "min vs count")
+            if row != initial[3, 3, v, end]:
+                differ.append(end)
+        signatures[rep, v] = [
+            {k[2:]: x for k, x in tab.items() if k[:2] == (rep, v)}
+            for tab in (p, eps, seg)
+        ] + [[digests[f"{rep}-{v}/{k}"] for k in names]]
+        print("repeat", rep, v, "same hashes", sum(same), "first different end, eval",
+              min(differ, default=-1), min(different, default=-1), trajectory)
+    for v in (0, 1):
+        print("matching additional runs (points, episodes, actor, states), variant", v,
+              [signatures[1, v] == signatures[r, v] for r in (2, 3)])
+    rest = sum(pairs[3, s, 50000][2] for s in SEEDS if s != 3)
+    for rep in range(4):
+        d = outcomes[rep, 1] - outcomes[rep, 0]
+        print("repeat", rep, "pair and sensitivity", d, (rest+d)/5)
+    all_d = [outcomes[j, 1]-outcomes[i, 0] for i,j in product(range(4), repeat=2)]
+    print("range across all combinations", min(all_d), max(all_d))
+    near = numeric("nearest.csv", "repeat update pos draws ties dim G L den S below raw grad move", 2)
+    changes = numeric("alternatives.csv", "repeat update mode grad dgrad cos_grad move dmove cos_move", 3)
+    need(len(near) == 1000 and len(changes) == 3000, "trace rows")
+    for group in (near, changes):
+        need({k[0] for k in group} == {1, 3}, "diagnostic repeats")
+        print("single-step records agree",
+              {k[1:]: x for k, x in group.items() if k[0] == 1} ==
+              {k[1:]: x for k, x in group.items() if k[0] == 3})
+    for rep in (1, 3):
+        print("replay", rep)
+        late(seg[rep, 0, 40000], {(k,): x for (r, k), x in near.items() if r == rep},
+             {(k, m): x for (r, k, m), x in changes.items() if r == rep})
+
+
+def late(ref, near, changes):
+    segment = range(39501, 40001)
+    need(set(near) == set(product(segment)), "trace bounds")
+    need(set(changes) == set(product(segment, (1, 2, 3))), "alternatives")
+    for (k,), row in near.items():
+        pos, n, ties, d, g, lp, den, scaled, below, raw, norm, move = row
+        need(n == 256 and d == 2 and 0 <= pos < n and 1 <= ties <= n, "position")
+        need(all(x.is_integer() for x in (pos, ties, below)), "integer observation")
+        divisor = single(lp + single(DELTA))
+        need(abs(divisor) == den and den > 0, "denominator at each update")
+        need(0 <= below <= n and (den <= single(1e-4)) == (below > 0), "small count")
+        close(single(-lp * single(d*g/divisor)), scaled, 4e-7)
+        need(min(raw, norm, move) > 0, "nonzero")
+        close(raw/norm, 1., 5e-6)
+        for mode in (1, 2, 3):
+            x = changes[k, mode]
+            for base, (length, change, cosine) in [(norm, x[:3]), (move, x[3:])]:
+                need(length > 0 and change >= 0 and abs(cosine) < 1 + 1e-10, "lengths")
+                size = max(base, length)
+                close((change/size)**2,
+                      (base/size)**2 + (length/size)**2 - 2*cosine*base*length/size**2)
+    minimum = min(segment, key=lambda k: near[k,][6])
+    maximum = max(segment, key=lambda k: near[k,][9])
+    need(ref[3] == near[minimum,][6], "minimum")
+    need(ref[12] == near[maximum,][9], "maximum")
+    need(sum(x[8] for x in near.values()) == ref[6], "small values")
+    print("minimum denominator and maximum gradient at", minimum, maximum)
+    for k in sorted({minimum, maximum}):
+        print("baseline", k, *near[k,])
+        for mode in (1, 2, 3):
+            print("comparison", k, mode, *changes[k, mode])
+    for mode in (1, 2, 3):
+        print("mode", mode, "median relative changes, gradient and displacement",
+              *(median(changes[k, mode][j]/near[k,][b] for k in segment)
+                for j, b in ((1, 10), (4, 11))))
+
+
+def seeding():
+    # Separate learner and Gym seeding, and compare the learner with/without observers.
+    rows = numeric("action_seed.csv", "run space_seed observed step reward", 4)
+    rewards = []
+    for i in range(5):
+        group = (i, int(i >= 2), int(i >= 3))
+        rewards.append([rows[(*group, t)][0] for t in (0, 3500)])
+    need(len(rows) == 10 and len({x for x, y in rewards}) == 1, "pilot start")
+    need(rewards[2] == rewards[3] == rewards[4], "pilot observation control")
+    print("pilot seed 99, 3500 endpoint by run", [v for _, v in rewards])
+
+
+def matched_gradients():
+    gradients = numeric("gradients.csv", "task update draws raw norm0 norm1 entropy0 entropy1 "
+                        "change ratio cosine clip", 2)
+    need(len(gradients) == 1500, "gradients")
+    for task in TASKS:
+        ratios, angles, norms = [], [], []
+        clips = 0
+        actors = numeric(f"actor{task}.csv", "task seed version end updates draws min_abs_L "
+                         "min_abs_den zeros le_1em6 le_1em4 le_1em2 min_S max_S avg_S avg_H "
+                         "max_grad clip_count bad", 4)
+        for u in range(1, 501):
+            n, raw, a, b, e0, e1, diff, f, cos, clip = gradients[task, u]
+            need(n == 256 and a > 0 and b > 0 and min(raw, e0, e1, diff) >= 0,
+                 "matched input")
+            need(abs(a - raw) <= 5e-6 * max(a, 1e-8), "gradient norm")
+            need(abs(e1 - e0) <= diff + 1e-12 and diff <= e1 + e0 + 1e-12,
+                 "entropy gradient norms")
+            need((raw > 20) == bool(clip) and clip in (0, 1), "clipping")
+            close(f, diff/a)
+            close(cos, (a*a + b*b - diff*diff)/(2*a*b))
+            need(-1.000000001 <= cos <= 1.000000001, "cosine")
+            ratios.append(f)
+            angles.append(cos)
+            norms.append(raw)
+            clips += clip
+        first = actors[task, 1, 0, 500]
+        need(first[12] == max(norms) and first[13] == clips, "first update segment")
+        print("task", task, "first 500, relative change min median max",
+              min(ratios), median(ratios), max(ratios), "min cosine", min(angles))
+
+
+def direct():
+    separate = numeric("gradients.csv", "task update draws raw norm0 norm1 entropy0 entropy1 "
+                       "change ratio cosine clip", 2)
+    actual = numeric("direct.csv", "task update draws norm0 norm1 change ratio cosine clip0 clip1", 2)
+    need(set(separate) == set(actual) and len(actual) == 1500, "same updates")
+    for task in TASKS:
+        ratios, cosines, magnitudes, changes, errors = [], [], [], [], []
+        for index in range(1, 501):
+            n, a, b, dx, fraction, cosine, c0, c1 = actual[task, index]
+            nn, raw, x, y, e0, e1, change, ratio, angle, clip = separate[task, index]
+            need(a == x and n == nn == 256 and min(a, b) > 0, "matched main gradient")
+            need(clip == c0 == int(a > 20) and c1 == int(b > 20), "direct clipping")
+            need(abs(a-b)-1e-14 <= dx <= a+b+1e-14, "triangle")
+            close(fraction, dx/a)
+            close(cosine, (a*a+b*b-dx*dx)/(2*a*b))
+            need(abs(cosine) <= 1.000000001, "angle")
+            need((cosine < 0) == (angle < 0), "same direction classification")
+            magnitudes.append(a)
+            changes.append(dx)
+            errors.append([abs(fraction-ratio), abs(cosine-angle)])
+            ratios.append(fraction)
+            cosines.append(cosine)
+        print("task", task, "gradients at fixed state, medians: base, difference, ratio, cosine",
+              median(magnitudes), median(changes), median(ratios), median(cosines))
+        print("negative dot products", sum(x < 0 for x in cosines), "larger changes",
+              sum(x > 1 for x in ratios), "max differences from additive calculation",
+              *map(max, zip(*errors)))
+        ranked = sorted(zip(magnitudes, range(1, 501), cosines))
+        need(ranked[249][0] < ranked[250][0], "distinct halves")
+        print("negative dots by main gradient length (lower and upper 250)",
+              *[sum(z < 0 for _, _, z in group) for group in (ranked[:250], ranked[250:])])
 
 
 if __name__ == "__main__":
-    main()
+    integrity()
+    ratios()
+    differences()
+    probes()
+    suite()
+    seeding()
+    matched_gradients()
+    direct()
+    states()
+    resets()
+    returns()
+    actor()
+    print("PASS")
